@@ -2,7 +2,7 @@
 
 > Aggregate ad-block domain lists from multiple sources, deduplicate them, and push the result into **Cloudflare Gateway blocklists** — automatically every 12 hours. Runs entirely on the **Workers Free** tier.
 
-This is a serverless rewrite of two legacy Python scripts (`locdomain.py`, `tailencf.py`) into **Cloudflare Worker** + **Cloudflare Workflows** + **Cloudflare D1** + **Workers KV**. No server, no external cron — everything lives in a single Worker.
+Built on **Cloudflare Worker** + **Cloudflare Workflows** + **Cloudflare D1** + **Workers KV** — no server, no external cron, everything in a single Worker.
 
 **Features**
 
