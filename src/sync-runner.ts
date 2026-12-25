@@ -435,7 +435,7 @@ async function applyBlocklistPlan(
       } else {
         await client.updateGatewayRule(masterRule.id, {
           name: config.masterRuleName,
-          description: "Master rule managed by Hana.",
+          description: "Master rule managed by this Worker.",
           action: "block",
           enabled: true,
           traffic: buildMasterTrafficExpression(remainingIds),
@@ -679,7 +679,7 @@ async function syncMasterBlockRule(
 
   const payload = {
     name: config.masterRuleName,
-    description: "Master rule managed by Hana.",
+    description: "Master rule managed by this Worker.",
     action: "block",
     enabled: true,
     traffic: buildMasterTrafficExpression(listIds),

@@ -142,13 +142,13 @@ export function loadConfig(env: Env): SyncConfig {
     dedupeBuckets: parsePositiveInt(env.DEDUPE_BUCKETS, 64),
     rawChunkBytes: parsePositiveInt(env.RAW_CHUNK_BYTES, 131_072),
     maxChainDepth: parsePositiveInt(env.MAX_CHAIN_DEPTH, 100),
-    baseListName: env.BASE_LIST_NAME?.trim() || "Hana's Fortress",
-    masterRuleName: env.MASTER_RULE_NAME?.trim() || "Hana's Master Block Rule",
-    regexRuleName: env.REGEX_RULE_NAME?.trim() || "Hana's Regex Block Rule",
+    baseListName: env.BASE_LIST_NAME?.trim() || "Pihole Blocklist",
+    masterRuleName: env.MASTER_RULE_NAME?.trim() || "Master Block Rule",
+    regexRuleName: env.REGEX_RULE_NAME?.trim() || "Regex Block Rule",
     whitelistRegexRuleName:
-      env.WHITELIST_REGEX_RULE_NAME?.trim() || "Hana's Whitelist Regex Allow Rule",
+      env.WHITELIST_REGEX_RULE_NAME?.trim() || "Whitelist Regex Allow Rule",
     whitelistDomainRuleName:
-      env.WHITELIST_DOMAIN_RULE_NAME?.trim() || "Hana's Whitelist Domain Allow Rule",
+      env.WHITELIST_DOMAIN_RULE_NAME?.trim() || "Whitelist Domain Allow Rule",
     listItemLimit: parsePositiveInt(env.LIST_ITEM_LIMIT, 1000),
     maxDomainCount: parsePositiveInt(env.MAX_DOMAIN_COUNT, 300_000),
     maxSyncRuns: parsePositiveInt(env.MAX_SYNC_RUNS, 100),

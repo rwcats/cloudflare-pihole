@@ -361,10 +361,10 @@ test("end-to-end workflow: initial sync, 304 cache hit, shrink + delete empty li
 
   // Verify policies and precedence offset (> 500 from manual rule!)
   const ruleList = Array.from(h.rules.values());
-  const allowDomainRule = ruleList.find((r) => r.name.startsWith("Hana's Whitelist Domain Allow Rule"));
-  const allowRegexRule = ruleList.find((r) => r.name.startsWith("Hana's Whitelist Regex Allow Rule"));
-  const blockRegexRule = ruleList.find((r) => r.name.startsWith("Hana's Regex Block Rule"));
-  const masterRule = ruleList.find((r) => r.name === "Hana's Master Block Rule");
+  const allowDomainRule = ruleList.find((r) => r.name.startsWith("Whitelist Domain Allow Rule"));
+  const allowRegexRule = ruleList.find((r) => r.name.startsWith("Whitelist Regex Allow Rule"));
+  const blockRegexRule = ruleList.find((r) => r.name.startsWith("Regex Block Rule"));
+  const masterRule = ruleList.find((r) => r.name === "Master Block Rule");
 
   assert.ok(allowDomainRule?.traffic?.includes('"allowed.com"'));
   assert.ok(allowRegexRule?.traffic?.includes("ok\\-.*\\.safe\\.com"));

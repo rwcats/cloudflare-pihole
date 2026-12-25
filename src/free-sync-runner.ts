@@ -1230,7 +1230,7 @@ export async function runFreeTierDomainSyncWorkflow(
           } else {
             await client.updateGatewayRule(masterRule.id, {
               name: config.masterRuleName,
-              description: "Master rule managed by Hana.",
+              description: "Master rule managed by this Worker.",
               action: "block",
               enabled: true,
               traffic: buildMasterTrafficExpression(remainingIds),
@@ -1385,7 +1385,7 @@ export async function runFreeTierDomainSyncWorkflow(
           } else {
             const payload = {
               name: config.masterRuleName,
-              description: "Master rule managed by Hana.",
+              description: "Master rule managed by this Worker.",
               action: "block" as const,
               enabled: true,
               traffic: buildMasterTrafficExpression(activeLists.map((l) => l.list_id)),

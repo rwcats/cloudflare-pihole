@@ -11,6 +11,6 @@ INSERT OR IGNORE INTO sources (url, enabled) VALUES
   ('https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.amazon-onlydomains.txt', 1),
   ('https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.apple-onlydomains.txt', 1),
   ('https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt', 1),
-  ('https://raw-87o.pages.dev/blockads/allow.txt', 1),
-  ('https://raw-87o.pages.dev/blockads/block.txt', 1),
+  ('https://example.com/blockads/allow.txt', 1),
+  ('https://example.com/blockads/block.txt', 1),
   ('https://raw.githubusercontent.com/ZingyAwesome/easylists-for-pihole/refs/heads/master/language/chinese.txt', 1);

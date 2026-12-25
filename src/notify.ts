@@ -15,7 +15,7 @@ export interface FailureNotice {
 
 export function formatFailureNotice(notice: FailureNotice): string {
   const lines = [
-    "🚨 Hana Domain Sync — RUN FAILED",
+    "🚨 Cloudflare Pihole — RUN FAILED",
     `run: ${notice.runId}`,
     `phase: ${notice.phase ?? "init"} (chain ${notice.chainDepth ?? 0})`,
     `error: ${notice.error}`,

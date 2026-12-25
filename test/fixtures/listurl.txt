@@ -9,6 +9,6 @@ https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.hua
 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.amazon-onlydomains.txt
 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.apple-onlydomains.txt
 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt
-https://raw-87o.pages.dev/blockads/allow.txt
-https://raw-87o.pages.dev/blockads/block.txt
+https://example.com/blockads/allow.txt
+https://example.com/blockads/block.txt
 https://raw.githubusercontent.com/ZingyAwesome/easylists-for-pihole/refs/heads/master/language/chinese.txt

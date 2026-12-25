@@ -69,7 +69,7 @@ export default {
     const method = request.method.toUpperCase();
 
     if (method === "GET" && pathname === "/health") {
-      return jsonResponse({ ok: true, service: "hana-domain-sync-worker" });
+      return jsonResponse({ ok: true, service: "cloudflare-pihole" });
     }
 
     if (!pathname.startsWith("/api/")) {
@@ -111,7 +111,7 @@ export default {
     if (method === "POST" && pathname === "/api/notify/test") {
       const result = await sendTelegramMessage(
         env,
-        `✅ Hana Domain Sync test alert\nworker: ${url.hostname}\nat: ${new Date().toISOString()}`,
+        `✅ Cloudflare Pihole test alert\nworker: ${url.hostname}\nat: ${new Date().toISOString()}`,
       );
       return jsonResponse(result, result.ok ? 200 : 502);
     }

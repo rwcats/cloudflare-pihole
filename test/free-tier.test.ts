@@ -347,9 +347,9 @@ test("Free-tier chained workflow manages 300 lists while staying under 50 subreq
   );
 
   // Verify Master rule references all 300 lists & whitelist rule removed conflict
-  const master = Array.from(rules.values()).find((r) => r.name === "Hana's Master Block Rule");
+  const master = Array.from(rules.values()).find((r) => r.name === "Master Block Rule");
   assert.ok(master?.traffic?.split(" or ").length === 300);
-  const wlRule = Array.from(rules.values()).find((r) => r.name.startsWith("Hana's Whitelist Domain Allow Rule"));
+  const wlRule = Array.from(rules.values()).find((r) => r.name.startsWith("Whitelist Domain Allow Rule"));
   assert.ok(wlRule?.traffic?.includes('"allowed.bad.test"'));
 
   // 2) Second run with identical ETag (304) -> 0 PATCH calls!

@@ -1,6 +1,6 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "hana-domain-sync-worker",
+	"name": "cloudflare-pihole",
 	"main": "src/index.ts",
 	"compatibility_date": "2025-08-01",
 	"triggers": {
@@ -12,14 +12,14 @@
 	"d1_databases": [
 		{
 			"binding": "DB",
-			"database_name": "hana-domain-sync-db",
+			"database_name": "cloudflare-pihole-db",
 			"database_id": "cc3aeae4-4a2b-4509-88c4-e676b6ade73a",
 			"migrations_dir": "migrations"
 		}
 	],
 	"workflows": [
 		{
-			"name": "hana-domain-sync-workflow",
+			"name": "cloudflare-pihole-sync",
 			"binding": "DOMAIN_SYNC_WORKFLOW",
 			"class_name": "DomainSyncWorkflow",
 			"concurrency": {
@@ -34,11 +34,11 @@
 		"DEDUPE_BUCKETS": "64",
 		"RAW_CHUNK_BYTES": "131072",
 		"MAX_CHAIN_DEPTH": "100",
-		"BASE_LIST_NAME": "Hana's Fortress",
-		"MASTER_RULE_NAME": "Hana's Master Block Rule",
-		"REGEX_RULE_NAME": "Hana's Regex Block Rule",
-		"WHITELIST_REGEX_RULE_NAME": "Hana's Whitelist Regex Allow Rule",
-		"WHITELIST_DOMAIN_RULE_NAME": "Hana's Whitelist Domain Allow Rule",
+		"BASE_LIST_NAME": "Pihole Blocklist",
+		"MASTER_RULE_NAME": "Master Block Rule",
+		"REGEX_RULE_NAME": "Regex Block Rule",
+		"WHITELIST_REGEX_RULE_NAME": "Whitelist Regex Allow Rule",
+		"WHITELIST_DOMAIN_RULE_NAME": "Whitelist Domain Allow Rule",
 		"LIST_ITEM_LIMIT": "1000",
 		"MAX_DOMAIN_COUNT": "3000000",
 		"MAX_SYNC_RUNS": "100",

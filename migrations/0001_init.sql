@@ -1,4 +1,4 @@
--- Schema for Hana Domain Sync (Cloudflare Worker + Workflows + D1)
+-- Schema for Cloudflare Pihole (Cloudflare Worker + Workflows + D1)
 -- Replaces local files:
 --   listurl.txt            -> sources
 --   listdomain.txt         -> desired_domains (built from source_domains)
@@ -7,7 +7,7 @@
 --   regex_state.json       -> cf_policies
 --   sync_counter.json      -> sync_state
 --   failed_changes.json    -> failed_changes
---   hana_sync.log          -> sync_runs + sync_logs
+--   sync.log          -> sync_runs + sync_logs
 
 CREATE TABLE IF NOT EXISTS sources (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS failed_changes (
 INSERT OR IGNORE INTO failed_changes (id, domains_json, regex_json, errors_json, state_uncertain)
 VALUES (1, '[]', '[]', '[]', 0);
 
--- Workflow execution history & logs (replaces hana_sync.log)
+-- Workflow execution history & logs (replaces sync.log)
 CREATE TABLE IF NOT EXISTS sync_runs (
   id TEXT PRIMARY KEY,
   trigger TEXT NOT NULL DEFAULT 'schedule',

@@ -27,7 +27,7 @@ function jsonResponse(body: unknown): Response {
 test("an endpoint that ignores page and reports no result_info is read exactly once", async () => {
   const lists = Array.from({ length: 291 }, (_, i) => ({
     id: `id-${i}`,
-    name: `Hana's Fortress (Part ${i + 1})`,
+    name: `Pihole Blocklist (Part ${i + 1})`,
     type: "DOMAIN",
   }));
 

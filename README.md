@@ -1,30 +1,30 @@
-# Hana Domain Sync
+# Cloudflare Pihole
 
-> Gom blocklist domain từ nhiều nguồn → khử trùng lặp → đẩy vào **Cloudflare Gateway Blocklist**, tự động mỗi 12 giờ. Chạy trọn vẹn trên gói **Workers Free**.
+> Aggregate ad-block domain lists from multiple sources, deduplicate them, and push the result into **Cloudflare Gateway blocklists** — automatically every 12 hours. Runs entirely on the **Workers Free** tier.
 
-Đây là bản chuyển đổi từ hai script Python (`locdomain.py`, `tailencf.py`) sang kiến trúc serverless: **Cloudflare Worker** + **Cloudflare Workflows** + **Cloudflare D1** + **Workers KV**. Không cần máy chủ riêng, không cần cron ngoài — mọi thứ nằm trong một Worker duy nhất.
+This is a serverless rewrite of two legacy Python scripts (`locdomain.py`, `tailencf.py`) into **Cloudflare Worker** + **Cloudflare Workflows** + **Cloudflare D1** + **Workers KV**. No server, no external cron — everything lives in a single Worker.
 
-**Khả năng chính**
+**Features**
 
-- 📥 Đọc **14 nguồn** hosts/ABP/wildcard, trích domain sạch (bỏ IP, host rác, comment inline)
-- 🚫 **Đồng bộ 2 chiều** với Cloudflare — sửa tay trên Dashboard (thêm/xóa domain, xóa list) sẽ tự được bồi hoàn ở lần sync kế tiếp
-- 🪣 Khử trùng lặp bằng **64 bucket FNV-1a**, gom **290,000+ domain** vào **291 list × 1,000**
-- 🛍️ Tách **whitelist** (dòng `@@`) thành Gateway rule *Allow*, tách regex thành rule *Block*
-- 🔗 **Tự nối chuỗi**: mỗi Workflow instance giữ ≤ 35 subrequests (cap Free là 50), hết ngân sách thì chuyển cursor sang instance mới
-- 🛡️ Guard dữ liệu: D1 hỏng → **abort**, không bao giờ xóa sạch Cloudflare
-- 🔔 Cảnh báo lỗi qua **Telegram**
-- ⏰ **Cron Trigger 12 giờ** (cơ chế này có trên gói Free, khác với `schedules` của Workflows vốn chỉ có ở Paid)
+- 📥 Reads **14 sources** (hosts / ABP / wildcard) and extracts clean domains (drops IPs, junk hosts, inline comments)
+- 🚫 **Two-way sync** with Cloudflare — hand edits on the Dashboard (add/remove a domain, delete a list) are repaired on the next run
+- 🪣 Deduplicates with **64 FNV-1a buckets**, packing **290,000+ domains** into **291 lists × 1,000**
+- 🛍️ Splits **whitelists** (`@@` lines) into a Gateway *Allow* rule and regexes into *Block* rules
+- 🔗 **Self-chaining workflows**: each Workflow instance stays ≤ 35 subrequests (the Free cap is 50), then hands its cursor to a fresh instance
+- 🛡️ Data guards: if D1 looks broken the run **aborts** — it never wipes Cloudflare from bad data
+- 🔔 Failure alerts via **Telegram**
+- ⏰ **12-hour Cron Trigger** (available on the Free plan — unlike Workflow `schedules`, which are Paid-only)
 
-**Kiến trúc**
+**Architecture**
 
 ```
-14 URL (KV) ──► fetch ──► parse ──► build_buckets ──► Cloudflare Gateway
-               128 KB    hosts/ABP   dedupe 64 bucket   291 list × 1.000
-                  └──────────┴────── D1 ──────┘
+14 URLs (KV) ──► fetch ──► parse ──► build_buckets ──► Cloudflare Gateway
+                128 KB    hosts/ABP   dedupe 64 buckets  291 lists × 1,000
+                   └──────────┴────── D1 ──────┘
               desired_buckets · applied_buckets · cf_list_chunks
 ```
 
-Pipeline 12 phase, tự chain khi hết ngân sách subrequests:
+A 12-phase pipeline that chains itself whenever the subrequest budget runs out:
 
 ```
 init → fetch_sources → parse_sources → commit_sources → build_buckets
@@ -32,213 +32,218 @@ init → fetch_sources → parse_sources → commit_sources → build_buckets
      → apply_ops → clean_empty → sync_policies → finalize
 ```
 
-**Cấu trúc dự án**
+**Project layout**
 
 ```
-worker/
 ├── src/
-│   ├── index.ts              # HTTP API + handler scheduled() (cron)
-│   ├── workflow.ts           # entry point Workflow, bắt lỗi → báo Telegram
-│   ├── free-sync-runner.ts   # orchestrator 12 phase (chế độ Free, mặc định)
-│   ├── sync-runner.ts        # orchestrator chế độ Paid
-│   ├── cloudflare-api.ts     # client Gateway API + ngân sách subrequest
-│   ├── db.ts / db-free.ts    # truy vấn D1 (paid / free chunked)
-│   ├── parser.ts             # trích domain, whitelist, regex
-│   ├── sync-planner.ts       # bucket FNV-1a, diff, precedence, chunking
-│   ├── sources-kv.ts         # danh sách nguồn lưu ở KV
-│   └── notify.ts             # gửi cảnh báo Telegram
+│   ├── index.ts              # HTTP API + scheduled() handler (cron)
+│   ├── workflow.ts           # Workflow entry point; catches errors → Telegram
+│   ├── free-sync-runner.ts   # 12-phase orchestrator (Free mode, default)
+│   ├── sync-runner.ts        # orchestrator for Paid mode
+│   ├── cloudflare-api.ts     # Gateway API client + subrequest budget
+│   ├── db.ts / db-free.ts    # D1 access (paid / free chunked)
+│   ├── parser.ts             # domain, whitelist and regex extraction
+│   ├── sync-planner.ts       # FNV-1a bucketing, diff, precedence, chunking
+│   ├── sources-kv.ts         # source URL list stored in KV
+│   └── notify.ts             # Telegram alerts
 ├── migrations/               # 0001 init · 0002 seed · 0003 free chunks · 0004 mirror deltas
-├── test/                     # 35 test (node:test) + fixtures/
-└── wrangler.jsonc            # cấu hình Worker, cron, biến
+├── test/                     # 35 tests (node:test) + fixtures/
+├── .github/workflows/ci.yml  # typecheck + tests on every push
+└── wrangler.jsonc            # Worker, cron and tuning variables
 ```
 
-**Test:** `npm test` — 35 test bao gồm mô phỏng đầy đủ CF API (300 list, ngân sách subrequest, đồng bộ 2 chiều, cảnh báo Telegram, phân trang).
+**Tests:** `npm test` — 35 tests including a full simulated Cloudflare API (300 lists, subrequest budget, two-way sync, Telegram alerts, pagination).
 
-Mặc định dự án chạy ở **chế độ Workers Free (`FREE_TIER_MODE = "true"`)** và hỗ trợ tối đa **`MAX_MANAGED_LISTS = 300`** list (300 × 1,000 = **300,000 domain**). Nếu sau này nâng lên Workers Paid, chỉ cần đổi `FREE_TIER_MODE = "false"` trong `wrangler.jsonc`.
+The project defaults to **Workers Free mode (`FREE_TIER_MODE = "true"`)** and supports up to **`MAX_MANAGED_LISTS = 300`** lists (300 × 1,000 = **300,000 domains**). To move to Workers Paid later, just flip `FREE_TIER_MODE` to `"false"` in `wrangler.jsonc`.
 
-## Thiết kế tối ưu cho Workers Free + Workflows Free + D1 Free
+## Designed around the Free-tier limits
 
-| Giới hạn Free của Cloudflare | Cách mã nguồn xử lý |
+| Cloudflare Free limit | How the code handles it |
 | --- | --- |
-| **50 external subrequests / Workflow instance** | `free-sync-runner.ts` tự giới hạn mỗi instance ≤ **35** external subrequests (`SubrequestBudget`), sau đó tự nối chuỗi (`DOMAIN_SYNC_WORKFLOW.create(...)`) sang instance mới kèm cursor trong D1 (`workflow_jobs`). Ngân sách được **ép thực thi trước MỌI lần fetch** (kể cả retry 429/5xx và pagination) qua `SubrequestBudgetExhaustedError` — khi hết ngân sách, phase (`sync_cf_lists_meta`, `sync_cf_list_items`, `clean_empty`, `sync_policies`) bắt lỗi và tự chain sang instance thay vì để runtime ném lỗi `Too many subrequests by single Worker invocation`. |
-| **100,000 D1 rows written / ngày** | Gom nhiều domain vào **1 dòng D1** (bảng `0003_free_tier_chunks.sql`): **64 bucket** cho `desired_buckets`/`applied_buckets`, **1 dòng / Gateway list** trong `cf_list_chunks` (tối đa 300 dòng), và **1,000 domain / dòng** trong `pending_domain_batches`. |
-| **5,000,000 D1 rows read / ngày** | So sánh `If-None-Match` / `If-Modified-Since` / `SHA-256` nguồn + hash từng bucket; tìm list cần xóa bằng `instr()` ngay trong SQLite. |
-| **3,000 Workflow steps / ngày** | Gom bucket (4 bucket/step), gom raw chunk (25 chunk/instance), nối chuỗi gọn qua các phase (`init` → `fetch_sources` → `parse_sources` → `commit_sources` → `build_buckets` → `sync_cf_lists_meta` → `sync_cf_list_items` → `reconcile_applied` → `apply_ops` → `clean_empty` → `sync_policies` → `finalize`). |
-| **10 ms CPU / step** | Tách file nguồn theo ranh giới `\n` mỗi **128 KB** (`RAW_CHUNK_BYTES`) để parse dần, và chia **64 FNV-1a buckets** (`DEDUPE_BUCKETS`, ~4,500 domain/bucket) để dedupe/sort/diff nhẹ CPU. |
-| **1 MiB / step output** | Mọi `step.do()` chỉ trả metadata/số lượng nhỏ; toàn bộ dữ liệu lưu ở D1. |
-| **Giới hạn 300 list** | `MAX_MANAGED_LISTS = "300"` × `LIST_ITEM_LIMIT = "1000"` = 300,000 domain; tự chặn sạch nếu vượt trần. |
+| **50 external subrequests / Workflow instance** | `free-sync-runner.ts` caps each instance at **35** external subrequests (`SubrequestBudget`), then chains itself (`DOMAIN_SYNC_WORKFLOW.create(...)`) with a cursor stored in D1 (`workflow_jobs`). The budget is enforced **before every fetch** (including 429/5xx retries and pagination) via `SubrequestBudgetExhaustedError`; when it runs out, the phase (`sync_cf_lists_meta`, `sync_cf_list_items`, `clean_empty`, `sync_policies`) catches the error and chains instead of letting the runtime throw `Too many subrequests by single Worker invocation`. |
+| **100,000 D1 rows written / day** | Domains are packed into **one D1 row** (table `0003_free_tier_chunks.sql`): **64 buckets** for `desired_buckets`/`applied_buckets`, **one row per Gateway list** in `cf_list_chunks` (max 300 rows), and **1,000 domains per row** in `pending_domain_batches`. |
+| **5,000,000 D1 rows read / day** | Sources are compared via `If-None-Match` / `If-Modified-Since` / `SHA-256` plus a per-bucket hash; lists to delete are found with `instr()` directly inside SQLite. |
+| **3,000 Workflow steps / day** | Buckets are batched (4 per step), raw chunks batched (25 per instance), and phases chain compactly (`init` → `fetch_sources` → `parse_sources` → `commit_sources` → `build_buckets` → `sync_cf_lists_meta` → `sync_cf_list_items` → `reconcile_applied` → `apply_ops` → `clean_empty` → `sync_policies` → `finalize`). |
+| **10 ms CPU / step** | Source files are split on `\n` boundaries every **128 KB** (`RAW_CHUNK_BYTES`) so parsing is incremental, and **64 FNV-1a buckets** (`DEDUPE_BUCKETS`, ~4,500 domains each) keep dedupe/sort/diff cheap. |
+| **1 MiB / step output** | Every `step.do()` returns only small metadata/counters; all bulk data lives in D1. |
+| **300-list limit** | `MAX_MANAGED_LISTS = "300"` × `LIST_ITEM_LIMIT = "1000"` = 300,000 domains; the run stops cleanly if that ceiling is exceeded. |
 
-> **2 lưu ý thực tế quan trọng trên gói Free:**
-> 1. **Quota Gateway Lists ở cấp tài khoản Cloudflare**: mặc định Cloudflare Zero Trust chỉ cấp **300 lists/account** (1,000 item/list Standard, 5,000 Enterprise). Code đã nâng giới hạn lên **300 lists**, nhưng **tài khoản Cloudflare của bạn cũng phải được cấp quota ≥ 300 lists** thì API mới cho tạo list #101–#300 (hoặc nâng `LIST_ITEM_LIMIT = 5000` nếu dùng Enterprise).
-> 2. **10 ms CPU khi tải file nguồn rất lớn**: dù bước parse đã chia 128 KB và dedupe theo 64 bucket, bước tải `response.text()` và cắt chuỗi của một file nguồn cực lớn (~4–6 MB) đôi khi vẫn có thể chạm sát ngưỡng 10 ms CPU trên Workers Free. Nếu gặp lỗi `exceededCpu` (Error 1102) cho một URL quá lớn, hãy tách file nguồn đó nhỏ hơn hoặc chuyển `FREE_TIER_MODE = "false"` trên Workers Paid.
+> **Two practical caveats on the Free plan:**
+> 1. **Gateway list quota is an account-level setting.** Cloudflare Zero Trust grants **300 lists/account** by default (1,000 items/list on Standard, 5,000 on Enterprise). The code allows 300 lists, but **your Cloudflare account must be granted a quota ≥ 300** before the API will accept list #101–#300 (or raise `LIST_ITEM_LIMIT` to `5000` on Enterprise). Exceeding it fails with HTTP 400 on `POST /gateway/lists`.
+> 2. **10 ms CPU on very large source files.** Even with 128 KB chunking and 64-bucket dedupe, calling `response.text()` on a ~4–6 MB file can still brush the 10 ms CPU limit on Workers Free. If you hit `exceededCpu` (Error 1102) for one URL, split that source into smaller files or switch to `FREE_TIER_MODE = "false"` on Workers Paid.
 
-## Ánh xạ từ Python sang D1
+## Mapping from the original Python implementation
 
-| File Python cũ | Bảng D1 (Paid mode) | Bảng D1 (Free mode - mặc định) |
+| Legacy Python file | D1 table (Paid mode) | D1 table (Free mode, default) |
 | --- | --- | --- |
 | `listurl.txt` | `sources` | `sources` |
 | `listdomain.txt` | `source_domains` → `desired_domains` | `source_bucket_chunks` → `desired_buckets` / `applied_buckets` |
 | `domainloi.txt` | `source_malformed` → `malformed_lines` | `source_malformed_chunks` → `malformed_lines` |
-| `cloudflare_state.json` | `cf_lists` + `cf_list_items` | `cf_list_chunks` (1 dòng / list, tối đa 300 dòng) |
+| `cloudflare_state.json` | `cf_lists` + `cf_list_items` | `cf_list_chunks` (1 row / list, max 300 rows) |
 | `regex_state.json` | `cf_policies` | `cf_policies` |
 | `sync_counter.json` | `sync_state` | `sync_state` |
 | `failed_changes.json` | `failed_changes` | `failed_changes` |
-| `hana_sync.log` | `sync_runs` + `sync_logs` | `sync_runs` + `sync_logs` + `workflow_jobs` |
+| `sync.log` | `sync_runs` + `sync_logs` | `sync_runs` + `sync_logs` + `workflow_jobs` |
 
-> Ghi chú: `boqua.txt` không được đọc bởi `locdomain.py` hay `tailencf.py`, nên không nằm trong luồng đồng bộ.
+> Note: the Python sources themselves are not part of this repository; `boqua.txt` was never read by either script and is therefore outside the sync flow.
 
-## Biến cấu hình chính (`wrangler.jsonc`)
+## Main configuration (`wrangler.jsonc`)
 
-- `FREE_TIER_MODE`: `"true"` (mặc định, nối chuỗi + chunk D1) hoặc `"false"` (chế độ Paid)
-- `MAX_MANAGED_LISTS`: `"300"`
-- `LIST_ITEM_LIMIT`: `"1000"` (nếu Enterprise 5,000/list thì có thể nâng lên `"5000"`)
-- `MAX_DOMAIN_COUNT`: `"300000"`
-- `MAX_EXTERNAL_SUBREQUESTS_PER_INSTANCE`: `"35"` (chừa biên an toàn dưới mức 50 của Free)
-- `DEDUPE_BUCKETS`: `"64"`
-- `RAW_CHUNK_BYTES`: `"131072"` (128 KB)
-- `MAX_CHAIN_DEPTH`: `"100"`
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FREE_TIER_MODE` | `"true"` | `"true"` = chained instances + chunked D1; `"false"` = Paid mode |
+| `MAX_MANAGED_LISTS` | `"300"` | ceiling on Gateway lists |
+| `LIST_ITEM_LIMIT` | `"1000"` | items per list (raise to `"5000"` on Enterprise) |
+| `MAX_DOMAIN_COUNT` | `"300000"` | absolute domain ceiling; clamped by `MAX_MANAGED_LISTS × LIST_ITEM_LIMIT` |
+| `MAX_EXTERNAL_SUBREQUESTS_PER_INSTANCE` | `"35"` | safety margin under the Free cap of 50 |
+| `DEDUPE_BUCKETS` | `"64"` | raise this if you raise the domain ceiling (CPU scales with domains/bucket) |
+| `RAW_CHUNK_BYTES` | `"131072"` | 128 KB parse chunks |
+| `MAX_CHAIN_DEPTH` | `"100"` | hard stop on chained instances |
+| `BASE_LIST_NAME` | `"Pihole Blocklist"` | prefix for managed lists → `Pihole Blocklist (Part N)` |
+| `MASTER_RULE_NAME` | `"Master Block Rule"` | rule that references every list ID |
 
-## Hướng dẫn triển khai
+## Deployment
 
 ```bash
-cd worker
 npm install
 
-# 1) Tạo database D1
-npx wrangler d1 create hana-domain-sync-db
-# Copy `database_id` vào wrangler.jsonc -> d1_databases[0].database_id
+# 1) Create the D1 database
+npx wrangler d1 create cloudflare-pihole-db
+# Copy `database_id` into wrangler.jsonc -> d1_databases[0].database_id
 
-# 2) Chạy cả 3 migration (0001_init, 0002_seed_sources, 0003_free_tier_chunks)
-npx wrangler d1 migrations apply hana-domain-sync-db --remote
+# 2) Apply all migrations (0001_init, 0002_seed_sources, 0003_free_tier_chunks, 0004_mirror_deltas)
+npx wrangler d1 migrations apply cloudflare-pihole-db --remote
 
-# 3) Cấu hình secrets
+# 3) Secrets
 npx wrangler secret put CF_ACCOUNT_ID
 npx wrangler secret put CF_API_TOKEN
 npx wrangler secret put ADMIN_TOKEN
 
-# 3b) (Tùy chọn) Cảnh báo lỗi qua Telegram — lấy token từ @BotFather, chat id từ @userinfobot
+# 3b) (Optional) Telegram alerts — token from @BotFather, chat id from @userinfobot
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 npx wrangler secret put TELEGRAM_CHAT_ID
 
-# 4) Kiểm tra type & deploy
+# 4) Typecheck & deploy
 npm run typecheck
 npm run deploy
 ```
 
-> **Lịch chạy tự động (12 giờ/lần):** dùng **Cron Triggers** — cơ chế này **có trên Workers Free** (5 trigger/account, mỗi lần chạy 10 ms CPU, wall-time 15 phút), KHÁC với `schedules` nằm trong binding `workflows` (chỉ Workers Paid, thêm vào sẽ làm `wrangler deploy` báo `Trigger configuration ... only partially updated` và Workflow không có bản deploy).
+> **Scheduling (every 12 hours):** this uses **Cron Triggers**, which **are available on Workers Free** (5 triggers/account, 10 ms CPU per firing, 15-minute wall time). This is *different* from `schedules` inside the `workflows` binding, which is Paid-only — adding that on Free makes `wrangler deploy` report `Trigger configuration ... only partially updated` and leaves the Workflow undeployed.
 >
 > ```jsonc
 > // wrangler.jsonc
-> "triggers": { "crons": ["0 */12 * * *"] }   // 00:00 & 12:00 UTC = 07:00 & 19:00 giờ Việt Nam
+> "triggers": { "crons": ["0 */12 * * *"] }   // 00:00 & 12:00 UTC
 > ```
 >
-> Handler `scheduled()` trong `src/index.ts` chỉ việc gọi `DOMAIN_SYNC_WORKFLOW.create()` rồi trả về — toàn bộ 40 phút đồng bộ chạy bên trong Workflow, xa rời giới hạn 10 ms CPU của cron. Nếu không khởi tạo được instance thì gửi cảnh báo Telegram. `concurrency: { limit: 1 }` vẫn giữ nguyên nên lần chạy kế tiếp tự xếp hàng thay vì chạy song song.
+> The `scheduled()` handler in `src/index.ts` only calls `DOMAIN_SYNC_WORKFLOW.create()` and returns — the full sync runs inside the Workflow, far away from cron's 10 ms CPU budget. If the instance cannot be created, a Telegram alert is sent. `concurrency: { limit: 1 }` stays in place, so the next run queues instead of running in parallel.
 >
-> Muốn đổi giờ thì sửa cron (UTC): `"0 1,13 * * *"` = 08:00 & 20:00 VN, `"30 2 * * *"` = 09:30 VN. Vẫn có thể kích hoạt thủ công bất cứ lúc nào bằng `POST /api/sync`.
+> To change the hour, edit the cron (UTC): `"0 1,13 * * *"` = 08:00 & 20:00, `"30 2 * * *"` = 09:30. You can always trigger manually with `POST /api/sync`.
 
-## Kiểm thử local
+## Local testing
 
 ```bash
-cd worker
+npm run typecheck
 npm test
 ```
 
-## HTTP API (bảo vệ bằng `Authorization: Bearer <ADMIN_TOKEN>`)
+CI runs both on every push (`.github/workflows/ci.yml`, Node 24).
 
-- `GET /health` — kiểm tra Worker hoạt động (public)
-- `POST /api/sync` — kích hoạt chạy ngay (`{ "forcePolicySync": false, "forceRefreshSources": false }`)
-- `GET /api/sync/:id` — xem trạng thái Workflow instance
-- `POST /api/notify/test` — gửi tin nhắn thử tới Telegram chat đã cấu hình (dùng để kiểm tra sau khi đổi token)
-- `GET /api/status` — chế độ (`free`/`paid`), `maxManagedLists`, thống kê D1, `sync_state`, `failed_changes`, lần chạy gần nhất
-- `GET /api/sources` — xem danh sách nguồn URL (đồng bộ KV → D1 trước khi trả)
-- `POST /api/sources` — thêm/cập nhật URL nguồn (`{ "url": "https://...", "enabled": true }`) — ghi vào KV
-- `DELETE /api/sources/:id` — xóa nguồn URL (xóa khỏi KV + xóa state ở D1)
-- `GET /api/domains?q=...&limit=100&offset=0` — tra cứu domain sạch (tự đọc `desired_buckets` trong Free mode)
-- `GET /api/malformed?limit=100&offset=0` — xem `malformed_lines`
-- `GET /api/runs?limit=20` — lịch sử các lần chạy
+## HTTP API (protected by `Authorization: Bearer <ADMIN_TOKEN>`)
 
-## Cảnh báo lỗi qua Telegram
+- `GET /health` — liveness check (public)
+- `POST /api/sync` — trigger a run now (`{ "forcePolicySync": false, "forceRefreshSources": false }`)
+- `GET /api/sync/:id` — Workflow instance status
+- `POST /api/notify/test` — send a test message to the configured Telegram chat
+- `GET /api/status` — mode (`free`/`paid`), `maxManagedLists`, D1 stats, `sync_state`, `failed_changes`, last run
+- `GET /api/sources` — list source URLs (reconciles KV → D1 first)
+- `POST /api/sources` — add/update a source URL (`{ "url": "https://...", "enabled": true }`) — writes to KV
+- `DELETE /api/sources/:id` — remove a source URL (drops it from KV plus its D1 state)
+- `GET /api/domains?q=...&limit=100&offset=0` — look up clean domains (reads `desired_buckets` in Free mode)
+- `GET /api/malformed?limit=100&offset=0` — inspect `malformed_lines`
+- `GET /api/runs?limit=20` — run history
 
-Khi một lần đồng bộ **thất bại** (abort vì vượt giới hạn domain, hết `MAX_CHAIN_DEPTH`, spin detector, lỗi API Cloudflare, lỗi không mong muốn…), Worker gửi một tin nhắn tới Telegram:
+## Telegram failure alerts
+
+When a sync **fails** (domain-limit abort, `MAX_CHAIN_DEPTH` exhausted, spin detector, Cloudflare API error, unexpected error…), the Worker sends:
 
 ```
-🚨 Hana Domain Sync — RUN FAILED
+🚨 Cloudflare Pihole — RUN FAILED
 run: <instance id>
 phase: <phase> (chain <n>)
-error: <lỗi>
+error: <error>
 sources: 3/14 changed
 desired: 290043 domains, lists: 291
 added: 648, removed: 940
 at: 2026-12-25T15:42:00.000Z
 ```
 
-- **Điểm đặt:** `src/workflow.ts` bọc cả hai runner (free lẫn paid), nên mọi đường lỗi đều đi qua một chỗ duy nhất.
-- **Chỉ báo lỗi cuối cùng:** các instance chain trung gian trả `status: "success"` khi chuyển tiếp, nên không spam; chỉ instance kết thúc run mới gửi.
-- **Không bao giờ phá run:** hàm gửi nuốt mọi lỗi mạng và trả `{ ok, error }`; gửi lỗi chỉ ghi `console.error`, không thay thế lỗi gốc.
-- **Tốn 1 subrequest**, chỉ khi run thất bại (ngân sách mỗi instance còn dư dưới cap cứng 50 của Workers Free).
-- **Không cấu hình = bỏ qua:** thiếu `TELEGRAM_BOT_TOKEN` hoặc `TELEGRAM_CHAT_ID` thì chỉ ghi log, không báo lỗi.
+- **Placement:** `src/workflow.ts` wraps *both* runners (free and paid), so every failure path goes through a single place.
+- **Terminal failures only:** intermediate chained instances return `status: "success"` when handing off, so there is no spam — only the instance that ends the run alerts.
+- **Never breaks the run:** the sender swallows every network error and returns `{ ok, error }`; a send failure only writes `console.error` and never replaces the original error.
+- **Costs 1 subrequest**, and only on failure (well inside the hard 50-subrequest cap).
+- **Not configured = silently skipped:** without `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` it just logs.
 
-Kiểm tra bằng `POST /api/notify/test` (cần `Authorization: Bearer <ADMIN_TOKEN>`) — trả `{ "ok": true }` nếu Telegram nhận tin.
+Verify with `POST /api/notify/test` (needs `Authorization: Bearer <ADMIN_TOKEN>`) — it returns `{ "ok": true }` when Telegram accepts the message.
 
-> Hai giá trị này là **secret**, không nằm trong `wrangler.jsonc`. Nếu token bị lộ, đổi token ở @BotFather rồi chạy lại `wrangler secret put`.
+> Both values are **secrets**, never stored in `wrangler.jsonc`. If a token leaks, rotate it at @BotFather and run `wrangler secret put` again.
 
-## Đồng bộ hai chiều (D1 ↔ Cloudflare)
+## Two-way sync (D1 ↔ Cloudflare)
 
-Trước đây chiều Cloudflare → D1 **chỉ dừng ở mức ghi lại để hiển thị**: `applied_buckets` luôn được chốt bằng `desired_buckets` ở `finalize`, nên mọi thay đổi tay trên Dashboard bị ngó lơ — domain bị xóa tay thì mất vĩnh viễn, domain thêm tay thì nằm lại vĩnh viễn, list bị xóa tay thì ~1,000 domain ngừng bị chặn mà không báo lỗi.
+Previously the Cloudflare → D1 direction was **record-only**: `applied_buckets` was always committed from `desired_buckets` at `finalize`, so every Dashboard hand edit was ignored — a manually deleted domain stayed gone forever, a manually added domain stayed forever, and a deleted list silently dropped ~1,000 domains from blocking.
 
-Thêm phase **`reconcile_applied`** (migration `0004_mirror_deltas.sql`) để chiều ngược lại thực sự hoạt động:
+The **`reconcile_applied`** phase (migration `0004_mirror_deltas.sql`) makes the reverse direction real:
 
 ```
-sync_cf_lists_meta   phát hiện list lệch (count / updated_at) hoặc bị xóa → pruned
-sync_cf_list_items   tải lại item, so với snapshot cũ → ghi delta vào mirror_deltas
-reconcile_applied    gom delta vào applied_buckets → diff lại bucket đó → queue batch
-apply_ops            áp batch (xóa trước, thêm sau) → CF khớp D1 trở lại
+sync_cf_lists_meta   detects a drifted list (count / updated_at) or a deleted one → pruned
+sync_cf_list_items   refetches items, diffs against the previous snapshot → writes mirror_deltas
+reconcile_applied    folds deltas into applied_buckets → re-diffs that bucket → queues batches
+apply_ops            applies them (remove first, then append) → Cloudflare matches D1 again
 ```
 
-| Thay đổi tay trên Dashboard | Kết quả lần sync kế tiếp |
+| Hand edit on the Dashboard | Result on the next sync |
 | --- | --- |
-| **Xóa** domain khỏi list | domain được **append lại** |
-| **Thêm** domain vào list | domain bị **remove** |
-| **Xóa hẳn** 1 list | list được **tạo lại** + domain được bồi hoàn |
-| **Làm rỗng** 1 list | được bồi hoàn → `clean_empty` thấy list có item nên **không** xóa oan |
+| **Delete** a domain from a list | domain is **appended again** |
+| **Add** a domain to a list | domain is **removed** |
+| **Delete an entire list** | list is **recreated** and its domains restored |
+| **Empty a list** | domains restored → `clean_empty` sees a non-empty list and does **not** delete it |
 
-Điểm cần biết:
+Worth knowing:
 
-- **Không đổi = không tốn gì.** Khi không có list nào lệch thì `reconcile_applied` chỉ chạy 1 câu `SELECT` rồi chuyển phase — không đụng `applied_buckets`, không sinh batch, không PATCH.
-- **Chi phí tỉ lệ với thay đổi**, không với quy mô: mỗi list lệch chỉ ghi tối đa 64 dòng `mirror_deltas` (thường là 0–3 list), thay vì phải viết lại toàn bộ 64 dòng `applied_buckets`.
-- **An toàn khi retry:** `mirror_deltas` dùng `ON CONFLICT … DO UPDATE` với snapshot tính lại, nên một step bị chạy lại không nhân đôi delta.
-- **Không phát hiện được gì?** List phải đổi `count` hoặc `updated_at` thì mới bị tải lại — đó là điều kiện cần để biết có thay đổi. Sửa tay trong lúc một run đang chạy sẽ được bắt ở lần chạy kế tiếp.
-- **Vẫn có guard:** nếu `desired_buckets` rỗng (D1 hỏng) thì run **abort** ở `build_buckets`, không bao giờ xóa sạch CF theo dữ liệu hỏng.
+- **No change = no cost.** When no list drifted, `reconcile_applied` runs a single `SELECT` and moves on — no `applied_buckets` writes, no batches, no PATCH calls.
+- **Cost scales with the change, not the size:** a drifted list writes at most 64 `mirror_deltas` rows (typically 0–3 lists), instead of rewriting all 64 `applied_buckets` rows.
+- **Retry-safe:** `mirror_deltas` uses `ON CONFLICT … DO UPDATE` with a recomputed snapshot, so a re-run step cannot double-apply a delta.
+- **What it cannot see:** a list must change `count` or `updated_at` to be refetched — that is the necessary signal that something changed. Edits made while a run is in flight are caught on the following run.
+- **The guard remains:** if `desired_buckets` is empty (D1 is broken) the run **aborts** at `build_buckets` and never wipes Cloudflare from bad data.
 
-Đã có test phủ: `test/free-tier.test.ts` mô phỏng tay xóa 1 domain, tay thêm 1 domain, và tay xóa hẳn 1 list, rồi khẳng định cả ba đều được bồi hoàn và tổng vẫn đúng 3,000 domain / 300 list.
+Covered by `test/free-tier.test.ts`, which simulates deleting a domain by hand, adding one, and deleting a whole list, then asserts all three are repaired and the totals are still exactly 3,000 domains / 300 lists.
 
-## Quản lý danh sách nguồn URL (lưu ở KV)
+## Managing the source URL list (stored in KV)
 
-Danh sách nguồn **lưu trong Workers KV** cho dễ thêm/xóa; dữ liệu runtime của từng nguồn (`etag`, `content_hash`, `domain_count`, `last_status`, ...) vẫn nằm trong bảng `sources` của D1.
+The source list lives in **Workers KV** for easy add/remove; per-source runtime state (`etag`, `content_hash`, `domain_count`, `last_status`, …) stays in the D1 `sources` table.
 
-- **Khóa:** `sources:list` (binding `SOURCES_KV`, namespace id `0dc6e2e303b44e7a84a56fab475c24cf`)
-- **Sửa trên Dashboard:** Cloudflare Dashboard → Workers & Pages → `hana-domain-sync-worker` → Settings → Bindings → `SOURCES_KV` → Open editor → sửa mảng `sources` → Save
-- **Sửa bằng CLI:**
+- **Key:** `sources:list` (binding `SOURCES_KV`)
+- **Edit in the Dashboard:** Cloudflare Dashboard → Workers & Pages → your Worker → Settings → Bindings → `SOURCES_KV` → Open editor → edit the `sources` array → Save
+- **Edit with the CLI:**
 
 ```bash
-npx wrangler kv key get    "sources:list" --binding SOURCES_KV --remote
-npx wrangler kv key put    "sources:list" --binding SOURCES_KV --path ./sources.json --remote
+npx wrangler kv key get "sources:list" --binding SOURCES_KV --remote
+npx wrangler kv key put "sources:list" --binding SOURCES_KV --path ./sources.json --remote
 ```
 
-- **Sửa bằng API:** `POST /api/sources` / `DELETE /api/sources/:id` (ghi vào KV rồi đồng bộ sang D1)
+- **Edit with the API:** `POST /api/sources` / `DELETE /api/sources/:id` (writes to KV, then reconciles into D1)
 
-### Đồng bộ KV → D1
+### KV → D1 reconciliation
 
-Chạy ở đầu mỗi lần sync (phase `init`) và ở các endpoint `/api/sources`, `/api/status`:
+Runs at the start of every sync (phase `init`) and from the `/api/sources` and `/api/status` endpoints:
 
-| Đổi ở KV | Hậu quả |
+| Change in KV | Effect |
 | --- | --- |
-| Thêm URL | Tạo row `sources` mới → tải ở lần sync kế tiếp |
-| Xóa URL | Xóa row `sources` + toàn bộ state (`source_domains`, `source_bucket_chunks`, ...) → domain bị gỡ khỏi Gateway list ở lần sync kế tiếp |
-| Đổi `enabled` | Cập nhật `enabled` tương ứng |
-| JSON hỏng | Báo lỗi rõ ràng, **không** âm thầm sync rỗng |
+| Add a URL | creates a `sources` row → downloaded on the next sync |
+| Remove a URL | drops the `sources` row **and** all its state (`source_domains`, `source_bucket_chunks`, …) → domains are removed from the Gateway lists on the next sync |
+| Toggle `enabled` | updates the matching row |
+| Broken JSON | surfaces a clear error, **never** silently syncs an empty list |
 
-### Định dạng
+### Format
 
 ```json
 {
@@ -250,12 +255,12 @@ Chạy ở đầu mỗi lần sync (phase `init`) và ở các endpoint `/api/so
 }
 ```
 
-> Mảng string (`"https://..."`) cũng được chấp nhận và mặc định `enabled = 1`; URL trùng lặp sẽ tự khử.
+> Plain-string entries (`"https://..."`) are accepted and default to `enabled = 1`; duplicate URLs are de-duplicated automatically.
 
-### Lưu ý
+### Notes
 
-- Lần đọc đầu tiên **bootstrap** KV từ D1, nên nâng cấp từ bản cũ không mất danh sách 14 nguồn sẵn có.
-- KV free: 1,000 writes/ngày. Khi danh sách không đổi thì reconcile **không ghi gì** → không tốn quota (đã có test phủ).
-- KV là eventually consistent — thay đổi có thể mất tới ~60s mới lan ra toàn cầu (thường nhanh hơn nhiều).
-- Sau khi sửa KV, domain chỉ được đẩy vào Gateway list ở **lần `POST /api/sync` kế tiếp**.
-- `migrations/0002_seed_sources.sql` + `test/fixtures/listurl.txt` vẫn là seed cho cài đặt mới (test ép 2 file phải giống nhau); KV được bootstrap từ chúng sau lần migrate đầu tiên.
+- The first read **bootstraps** KV from D1, so upgrading from an older version keeps the existing source list.
+- Free KV: 1,000 writes/day. When the list is unchanged the reconcile **writes nothing** → no quota consumed (covered by a test).
+- KV is eventually consistent — changes can take up to ~60 s to propagate globally (usually much faster).
+- After editing KV, domains only reach the Gateway lists on the **next `POST /api/sync`**.
+- `migrations/0002_seed_sources.sql` + `test/fixtures/listurl.txt` remain the seed for fresh installs (a test asserts the two files are identical); KV is bootstrapped from them after the first migration.

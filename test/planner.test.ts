@@ -24,11 +24,11 @@ const config = loadConfig({
 });
 
 test("managed blocklist name matching and part parsing", () => {
-  assert.equal(isManagedBlocklistName("Hana's Fortress (Part 1)", "Hana's Fortress"), true);
-  assert.equal(isManagedBlocklistName("Hana's Fortress (Part 289)", "Hana's Fortress"), true);
-  assert.equal(isManagedBlocklistName("Hana's Fortress Manual", "Hana's Fortress"), false);
-  assert.equal(isManagedBlocklistName("Hana's Fortress (Part A)", "Hana's Fortress"), false);
-  assert.equal(parseListPartNumber("Hana's Fortress (Part 42)"), 42);
+  assert.equal(isManagedBlocklistName("Pihole Blocklist (Part 1)", "Pihole Blocklist"), true);
+  assert.equal(isManagedBlocklistName("Pihole Blocklist (Part 289)", "Pihole Blocklist"), true);
+  assert.equal(isManagedBlocklistName("Pihole Blocklist Manual", "Pihole Blocklist"), false);
+  assert.equal(isManagedBlocklistName("Pihole Blocklist (Part A)", "Pihole Blocklist"), false);
+  assert.equal(parseListPartNumber("Pihole Blocklist (Part 42)"), 42);
 });
 
 test("shouldForcePolicySync handles counter, pending retries, and transient errors", () => {
@@ -58,8 +58,8 @@ test("computeSafePrecedenceOffset ignores script-managed rules", () => {
   const offset = computeSafePrecedenceOffset(
     [
       { id: "1", name: "My Manual Rule", action: "allow", precedence: 1500 },
-      { id: "2", name: "Hana's Master Block Rule", action: "block", precedence: 9900 },
-      { id: "3", name: "Hana's Regex Block Rule (Part 1)", action: "block", precedence: 5500 },
+      { id: "2", name: "Master Block Rule", action: "block", precedence: 9900 },
+      { id: "3", name: "Regex Block Rule (Part 1)", action: "block", precedence: 5500 },
       { id: "4", name: "Another Manual", action: "block", precedence: 2200 },
     ],
     config,
@@ -89,8 +89,8 @@ test("chunkExpressionsByBytes respects byte limit", () => {
 
 test("buildBlocklistPatchPlan reuses freed slots, creates new parts, and flags empty lists", () => {
   const existing: CfListRow[] = [
-    { id: "L1", name: "Hana's Fortress (Part 1)", part_number: 1, item_count: 3, updated_at: null, synced_at: "" },
-    { id: "L2", name: "Hana's Fortress (Part 2)", part_number: 2, item_count: 2, updated_at: null, synced_at: "" },
+    { id: "L1", name: "Pihole Blocklist (Part 1)", part_number: 1, item_count: 3, updated_at: null, synced_at: "" },
+    { id: "L2", name: "Pihole Blocklist (Part 2)", part_number: 2, item_count: 2, updated_at: null, synced_at: "" },
   ];
   const removals = new Map<string, string[]>([
     ["L1", ["old1.com"]],
@@ -101,13 +101,13 @@ test("buildBlocklistPatchPlan reuses freed slots, creates new parts, and flags e
     removals,
     ["new1.com", "new2.com", "new3.com", "new4.com", "new5.com"],
     3,
-    "Hana's Fortress",
+    "Pihole Blocklist",
   );
   assert.equal(plan.patches.length, 2);
   assert.deepEqual(plan.patches[0].append, ["new1.com"]);
   assert.deepEqual(plan.patches[1].append, ["new2.com", "new3.com", "new4.com"]);
   assert.equal(plan.newLists.length, 1);
-  assert.equal(plan.newLists[0].name, "Hana's Fortress (Part 3)");
+  assert.equal(plan.newLists[0].name, "Pihole Blocklist (Part 3)");
   assert.deepEqual(plan.newLists[0].items, ["new5.com"]);
   assert.deepEqual(plan.emptyListIds, []);
 
@@ -116,7 +116,7 @@ test("buildBlocklistPatchPlan reuses freed slots, creates new parts, and flags e
     new Map([["L2", ["x.com", "y.com"]]]),
     [],
     3,
-    "Hana's Fortress",
+    "Pihole Blocklist",
   );
   assert.deepEqual(shrinkPlan.emptyListIds, ["L2"]);
 });
