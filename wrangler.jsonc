@@ -1,0 +1,58 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "hana-domain-sync-worker",
+	"main": "src/index.ts",
+	"compatibility_date": "2025-08-01",
+	"triggers": {
+		"crons": ["0 */12 * * *"]
+	},
+	"observability": {
+		"enabled": true
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "hana-domain-sync-db",
+			"database_id": "cc3aeae4-4a2b-4509-88c4-e676b6ade73a",
+			"migrations_dir": "migrations"
+		}
+	],
+	"workflows": [
+		{
+			"name": "hana-domain-sync-workflow",
+			"binding": "DOMAIN_SYNC_WORKFLOW",
+			"class_name": "DomainSyncWorkflow",
+			"concurrency": {
+				"limit": 1
+			}
+		}
+	],
+	"vars": {
+		"FREE_TIER_MODE": "true",
+		"MAX_MANAGED_LISTS": "3000",
+		"MAX_EXTERNAL_SUBREQUESTS_PER_INSTANCE": "35",
+		"DEDUPE_BUCKETS": "64",
+		"RAW_CHUNK_BYTES": "131072",
+		"MAX_CHAIN_DEPTH": "100",
+		"BASE_LIST_NAME": "Hana's Fortress",
+		"MASTER_RULE_NAME": "Hana's Master Block Rule",
+		"REGEX_RULE_NAME": "Hana's Regex Block Rule",
+		"WHITELIST_REGEX_RULE_NAME": "Hana's Whitelist Regex Allow Rule",
+		"WHITELIST_DOMAIN_RULE_NAME": "Hana's Whitelist Domain Allow Rule",
+		"LIST_ITEM_LIMIT": "1000",
+		"MAX_DOMAIN_COUNT": "3000000",
+		"MAX_SYNC_RUNS": "100",
+		"MAX_SELECTOR_COUNT": "500",
+		"MAX_INLINE_VALUES": "100",
+		"SOURCE_REQUEST_TIMEOUT_MS": "20000",
+		"CF_API_TIMEOUT_MS": "45000",
+		"API_REQUEST_DELAY_MS": "200",
+		"LIST_SYNC_REQUEST_DELAY_MS": "250"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "SOURCES_KV",
+			"id": "0dc6e2e303b44e7a84a56fab475c24cf"
+		}
+	]
+}

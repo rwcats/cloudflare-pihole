@@ -1,0 +1,8 @@
+@@||click.redditmail.com^|
+@@||s3-advertising.zalopay.vn^|
+@@||opentracking.zalopay.vn^|
+@@||edge-hls.doppiocdn.org^|
+@@||img.doppiocdn.org^|
+@@||media-hls.doppiocdn.org^|
+@@||download.gamercdn.top^|
+@@||tracking.zalopay.vn^|
