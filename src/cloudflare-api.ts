@@ -403,15 +403,48 @@ export class CloudflareGatewayClient {
   }
 
   async updateGatewayRule(ruleId: string, payload: Omit<GatewayRule, "id">): Promise<GatewayRule> {
-    const res = await this.request<GatewayRule>("PUT", `${this.rulesUrl}/${ruleId}`, payload);
-    if (!res.success) {
-      throw new CloudflareApiError(`Failed to update rule '${payload.name}'.`, { details: res });
+    try {
+      const res = await this.request<GatewayRule>("PUT", `${this.rulesUrl}/${ruleId}`, payload);
+      if (!res.success) {
+        throw new CloudflareApiError(`Failed to update rule '${payload.name}'.`, { details: res });
+      }
+      return res.result ?? { ...payload, id: ruleId };
+    } catch (err) {
+      // The id came from D1's cf_policies cache and the rule has since disappeared
+      // (Dashboard edit, or a bulk purge). Cloudflare answers 404/1102 "No rule with
+      // given ID" — the rule still has to exist, so create it rather than failing the
+      // whole run on a stale cache entry.
+      if (!isMissingRuleError(err)) throw err;
+      return this.createGatewayRule(payload);
     }
-    return res.result ?? { ...payload, id: ruleId };
   }
 
   async deleteGatewayRule(ruleId: string): Promise<boolean> {
-    const res = await this.request<unknown>("DELETE", `${this.rulesUrl}/${ruleId}`);
-    return Boolean(res.success);
+    try {
+      const res = await this.request<unknown>("DELETE", `${this.rulesUrl}/${ruleId}`);
+      return Boolean(res.success);
+    } catch (err) {
+      // Already gone is the desired end state for a delete.
+      if (!isMissingRuleError(err)) throw err;
+      return true;
+    }
   }
+}
+
+/**
+ * Cloudflare's "this id does not exist" answer: HTTP 404 carrying error 1102,
+ * `No rule with given ID found -> invalid rule id`.
+ */
+function isMissingRuleError(err: unknown): boolean {
+  if (!(err instanceof CloudflareApiError) || err.status !== 404) return false;
+  const details = err.details;
+  if (details && typeof details === "object") {
+    const errors = (details as { errors?: Array<{ code?: number; message?: string }> }).errors;
+    if (Array.isArray(errors)) {
+      return errors.some(
+        (e) => e?.code === 1102 || /no rule with given id/i.test(e?.message ?? ""),
+      );
+    }
+  }
+  return /no rule with given id/i.test(err.message);
 }
