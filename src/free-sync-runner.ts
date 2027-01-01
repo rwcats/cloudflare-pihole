@@ -302,6 +302,39 @@ async function abortFreeRun(
   };
 }
 
+/**
+ * Re-read one Gateway list from Cloudflare and overwrite the D1 mirror with what it
+ * actually holds, returning the fresh item list. Called only when a PATCH is rejected:
+ * the mirror is then provably wrong, and every slot calculation derived from it
+ * (`freeSlots`, `findCfListWithFreeSlot`) is wrong too.
+ *
+ * `updated_at` is deliberately left at Cloudflare's pre-drift value so the next run's
+ * cacheHit check still sees a difference and refreshes the row through phase 7.
+ */
+async function refreshCfListMirror(
+  db: D1Database,
+  client: CloudflareGatewayClient,
+  listId: string,
+): Promise<string[] | null> {
+  const previous = await db
+    .prepare("SELECT name, part_number, updated_at FROM cf_list_chunks WHERE list_id = ?1")
+    .bind(listId)
+    .first<{ name: string; part_number: number; updated_at: string | null }>();
+  if (!previous) return null;
+
+  const items = await client.fetchListItems(listId);
+  await upsertCfListChunk(db, {
+    list_id: listId,
+    name: previous.name,
+    part_number: previous.part_number,
+    items_text: packLines(items),
+    item_count: items.length,
+    updated_at: previous.updated_at,
+    synced_at: new Date().toISOString(),
+  });
+  return items;
+}
+
 function isManagedPolicyName(name: string, config: SyncConfig): boolean {
   return (
     name.startsWith(config.regexRuleName) ||
@@ -465,7 +498,13 @@ export async function runFreeTierDomainSyncWorkflow(
               signal: AbortSignal.timeout(config.sourceRequestTimeoutMs),
             });
 
-            if (response.status === 304 && !cursor.forceRefreshSources && source.last_status === "ok") {
+            // 304 means the validator we sent matched, i.e. our cached copy IS current.
+            // Deliberately NOT gated on `last_status`: a transient upstream failure (a
+            // GitHub raw 404, a timeout) sets last_status = "error" while etag and
+            // content_hash stay valid, so gating here turned every later 304 into a
+            // failure — the run then aborted on every cron until the source's content
+            // happened to change upstream.
+            if (response.status === 304 && !cursor.forceRefreshSources) {
               await writeStagingMetaOnly(db, {
                 runId,
                 sourceId: source.id,
@@ -490,11 +529,11 @@ export async function runFreeTierDomainSyncWorkflow(
             const etag = response.headers.get("etag");
             const lastModified = response.headers.get("last-modified");
 
-            if (
-              !cursor.forceRefreshSources &&
-              source.content_hash === contentHash &&
-              source.last_status === "ok"
-            ) {
+            // A matching hash means the staged bucket/malformed data still describes
+            // exactly this content, whatever last_status says — skipping here lets a
+            // source that previously errored recover without re-downloading and
+            // re-parsing (commit resets last_status to ok for unchanged sources).
+            if (!cursor.forceRefreshSources && source.content_hash === contentHash) {
               await writeStagingMetaOnly(db, {
                 runId,
                 sourceId: source.id,
@@ -1122,29 +1161,55 @@ export async function runFreeTierDomainSyncWorkflow(
 
           const freeList = await findCfListWithFreeSlot(db, config.listItemLimit);
           if (freeList) {
-            const existingItems = unpackLines(freeList.items_text);
-            const existingSet = new Set(existingItems);
-            const freeSlots = Math.max(0, config.listItemLimit - existingItems.length);
-            const toAppend: string[] = [];
-            const leftover: string[] = [];
+            let existingItems = unpackLines(freeList.items_text);
+            let existingSet = new Set(existingItems);
+            let toAppend: string[] = [];
+            let leftover: string[] = [];
 
-            for (const d of domains) {
-              if (existingSet.has(d)) continue;
-              if (toAppend.length < freeSlots) {
-                toAppend.push(d);
-                existingSet.add(d);
-              } else {
-                leftover.push(d);
+            const fill = () => {
+              existingSet = new Set(existingItems);
+              const freeSlots = Math.max(0, config.listItemLimit - existingItems.length);
+              toAppend = [];
+              leftover = [];
+              for (const d of domains) {
+                if (existingSet.has(d)) continue;
+                if (toAppend.length < freeSlots) {
+                  toAppend.push(d);
+                  existingSet.add(d);
+                } else {
+                  leftover.push(d);
+                }
+              }
+            };
+            fill();
+
+            for (let attempt = 0; ; attempt++) {
+              if (toAppend.length === 0) break;
+              try {
+                const ok = await client.patchGatewayList(freeList.list_id, {
+                  append: toAppend.map((value) => ({ value })),
+                });
+                if (!ok) {
+                  throw new Error(`Cloudflare accepted no items for list '${freeList.name}'.`);
+                }
+                break;
+              } catch (err) {
+                if (isBudgetExhausted(err) || attempt > 0) throw err;
+                // Cloudflare is the authority on list contents. A rejection here means the
+                // mirror drifted — most often a step that died between a successful PATCH
+                // and its mirror write, leaving `item_count` one item behind, so this
+                // attempt computed a free slot Cloudflare no longer had. Re-read the list
+                // and retry once with what Cloudflare actually holds; if there is no room
+                // left, `fill()` empties `toAppend` and the batch is left for another list
+                // instead of failing the whole run.
+                const fresh = await refreshCfListMirror(db, client, freeList.list_id);
+                if (fresh === null) throw err;
+                existingItems = fresh;
+                fill();
               }
             }
 
             if (toAppend.length > 0) {
-              const ok = await client.patchGatewayList(freeList.list_id, {
-                append: toAppend.map((value) => ({ value })),
-              });
-              if (!ok) {
-                throw new Error(`Failed to append items to list '${freeList.name}'.`);
-              }
               const merged = Array.from(existingSet).sort();
               await upsertCfListChunk(db, {
                 ...freeList,

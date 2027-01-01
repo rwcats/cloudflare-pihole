@@ -65,6 +65,34 @@ function parseRetryAfterMs(header: string | null, attempt: number): number {
   return Math.min(2 ** (attempt + 1) * 1000, 30_000);
 }
 
+/**
+ * Cloudflare's `{ success: false, errors: [{ code, message }] }` body is the only
+ * place the real reason lives — "limit exceeded", "value already exists",
+ * "invalid item" all come back as the same bare HTTP 400. `details` keeps the full
+ * body, but every logger in this project records only `error.message`, so the code
+ * and message were being dropped and HTTP 400s were undiagnosable.
+ */
+function summarizeCloudflareErrors(details: unknown): string {
+  if (typeof details === "string") {
+    return details ? `: ${details.slice(0, 300)}` : "";
+  }
+  if (details && typeof details === "object") {
+    const errors = (details as { errors?: unknown }).errors;
+    if (Array.isArray(errors) && errors.length > 0) {
+      const parts = errors.map((error) => {
+        if (error && typeof error === "object") {
+          const { code, message } = error as { code?: unknown; message?: unknown };
+          return `${code ?? "?"} ${message ?? JSON.stringify(error)}`;
+        }
+        return String(error);
+      });
+      return `: ${parts.join("; ").slice(0, 400)}`;
+    }
+    return `: ${JSON.stringify(details).slice(0, 300)}`;
+  }
+  return "";
+}
+
 export class CloudflareGatewayClient {
   private readonly baseUrl: string;
   private readonly config: SyncConfig;
@@ -177,7 +205,7 @@ export class CloudflareGatewayClient {
           }
           const isRetryable = isGet && response.status >= 500;
           throw new CloudflareApiError(
-            `Cloudflare API ${method} ${url} failed with HTTP ${response.status}`,
+            `Cloudflare API ${method} ${url} failed with HTTP ${response.status}${summarizeCloudflareErrors(details)}`,
             { status: response.status, details, retryable: isRetryable },
           );
         }

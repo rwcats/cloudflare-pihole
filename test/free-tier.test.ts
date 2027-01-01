@@ -166,6 +166,10 @@ test("Free-tier chained workflow manages 300 lists while staying under 50 subreq
   let listSeq = 1;
   let ruleSeq = 1;
   let patchCalls = 0;
+  // When set, the mock applies the PATCH to its own state and *then* returns 400 —
+  // exactly what a Workflow step dying between a successful Cloudflare PATCH and the
+  // D1 mirror write looks like, leaving the mirror one item behind Cloudflare.
+  let failNextPatch = false;
 
   let instanceFetches = 0;
   let maxInstanceFetches = 0;
@@ -250,6 +254,13 @@ test("Free-tier chained workflow manages 300 lists while staying under 50 subreq
       for (const a of body.append ?? []) set.add(a.value);
       lst.items = Array.from(set).sort();
       lst.updated_at = new Date().toISOString();
+      if (failNextPatch) {
+        failNextPatch = false;
+        return jsonRes(
+          { success: false, errors: [{ code: 0, message: "simulated lost response" }] },
+          400,
+        );
+      }
       return jsonRes({ success: true, result: { id: lst.id } });
     }
     if (method === "DELETE" && listMatch) {
@@ -359,6 +370,69 @@ test("Free-tier chained workflow manages 300 lists while staying under 50 subreq
   assert.equal(run2.status, "success");
   assert.equal(run2.sourcesChanged, 0);
   assert.equal(patchCalls, 0);
+
+  // 2b) Regression (observed in production on 2027-01-01): a transient upstream
+  //     failure — a GitHub raw 404, a timeout — sets last_status = "error" while the
+  //     cached etag stays valid. The next run then receives 304, which means "your
+  //     copy is current" and must count as unchanged. Gating that on last_status made
+  //     every subsequent cron abort with "Failed to fetch N source(s)" until upstream
+  //     content happened to change, i.e. one blip bricked the sync indefinitely.
+  sqlite
+    .prepare("UPDATE sources SET last_status = 'error', last_error = 'HTTP 404 Not Found'")
+    .run();
+
+  const runAfterError = await runFullChain({ trigger: "schedule" }, "free-run-after-error");
+  assert.equal(runAfterError.status, "success", runAfterError.error ?? "");
+  assert.equal(runAfterError.sourcesChanged, 0, "a 304 must not count as a changed source");
+
+  const stillErrored = sqlite
+    .prepare("SELECT COUNT(*) AS n FROM sources WHERE last_status <> 'ok'")
+    .get() as { n: number };
+  assert.equal(stillErrored.n, 0, "a 304 must clear the sticky error status on commit");
+
+  // 2c) Regression (observed in production on 2027-01-01): a step died between a
+  //     successful Cloudflare PATCH and the D1 mirror write, so Cloudflare held one
+  //     more item than the mirror. The next append then computed a free slot Cloudflare
+  //     no longer had, the PATCH came back 400, and every later cron failed the same way.
+  //     The runner must re-read the list from Cloudflare and recover.
+  const victim = Array.from(lists.values())[0];
+  const lost = victim.items[0];
+
+  // Cloudflare loses the domain…
+  victim.items = victim.items.filter((d) => d !== lost);
+  // …and so does the mirror. item_count must still equal Cloudflare's count, otherwise
+  // phase 7's cacheHit check repairs the row before apply_ops ever runs.
+  sqlite
+    .prepare("UPDATE cf_list_chunks SET items_text = ?, item_count = ? WHERE list_id = ?")
+    .run(victim.items.join("\n"), victim.items.length, victim.id);
+  // …and applied_buckets must stop claiming it, or build_buckets queues no append at all.
+  // content_hash must change too: the diff is skipped when it still matches desired's.
+  const lostBucket = fnv1aBucket(lost, 64);
+  const appliedRow = sqlite
+    .prepare("SELECT domains_text FROM applied_buckets WHERE bucket = ?")
+    .get(lostBucket) as { domains_text: string };
+  const appliedRest = appliedRow.domains_text.split("\n").filter((d) => d && d !== lost);
+  sqlite
+    .prepare(
+      "UPDATE applied_buckets SET domains_text = ?, domain_count = ?, content_hash = ? WHERE bucket = ?",
+    )
+    .run(appliedRest.join("\n"), appliedRest.length, "stale-after-simulated-drift", lostBucket);
+
+  failNextPatch = true;
+  const runAfterDrift = await runFullChain({ trigger: "api" }, "free-run-after-drift");
+  assert.equal(runAfterDrift.status, "success", runAfterDrift.error ?? "");
+  assert.equal(failNextPatch, false, "the simulated lost response must have been consumed");
+  assert.ok(victim.items.includes(lost), "the lost domain must be back in Cloudflare");
+  assert.equal(victim.items.length, 10, "Cloudflare must be back to a full list");
+
+  const repaired = sqlite
+    .prepare("SELECT item_count, items_text FROM cf_list_chunks WHERE list_id = ?")
+    .get(victim.id) as { item_count: number; items_text: string };
+  assert.equal(repaired.item_count, 10, "the D1 mirror must be re-read from Cloudflare");
+  assert.ok(
+    repaired.items_text.split("\n").includes(lost),
+    "the repaired mirror must contain the lost domain",
+  );
 
   // 3) Dashboard hand edits must converge back to D1 (the CF -> D1 half).
   //    Without mirror reconciliation both edits would stick forever: applied_buckets

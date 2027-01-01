@@ -799,7 +799,10 @@ export async function runDomainSyncWorkflow(
             signal: AbortSignal.timeout(config.sourceRequestTimeoutMs),
           });
 
-          if (res.status === 304 && !params.forceRefreshSources && source.last_status === "ok") {
+          // See free-sync-runner.ts: a 304 proves our cached copy is current and must
+          // not be gated on last_status, or one transient upstream error turns every
+          // later 304 into a failed run.
+          if (res.status === 304 && !params.forceRefreshSources) {
             await stageSourceResult(db, {
               runId,
               sourceId: source.id,
@@ -831,11 +834,9 @@ export async function runDomainSyncWorkflow(
           const etag = res.headers.get("etag");
           const lastModified = res.headers.get("last-modified");
 
-          if (
-            !params.forceRefreshSources &&
-            source.content_hash === contentHash &&
-            source.last_status === "ok"
-          ) {
+          // Matching hash ⇒ the staged data still describes this content regardless of
+          // last_status; see free-sync-runner.ts for why the gate must not be there.
+          if (!params.forceRefreshSources && source.content_hash === contentHash) {
             await stageSourceResult(db, {
               runId,
               sourceId: source.id,
