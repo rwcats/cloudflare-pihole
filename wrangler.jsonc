@@ -33,7 +33,7 @@
 		"MAX_EXTERNAL_SUBREQUESTS_PER_INSTANCE": "35",
 		"DEDUPE_BUCKETS": "64",
 		"RAW_CHUNK_BYTES": "131072",
-		"MAX_CHAIN_DEPTH": "100",
+		"MAX_CHAIN_DEPTH": "200",
 		"BASE_LIST_NAME": "Pihole Blocklist",
 		"MASTER_RULE_NAME": "Master Block Rule",
 		"REGEX_RULE_NAME": "Regex Block Rule",
